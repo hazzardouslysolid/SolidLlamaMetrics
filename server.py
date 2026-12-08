@@ -43,7 +43,7 @@ UPSTREAM_TIMEOUT = 6
 
 # Rolling window of live throughput samples returned with every overview,
 # so charts survive page reloads instead of starting empty (~5 min as requested).
-HISTORY_SECONDS = 300
+HISTORY_SECONDS = 60
 HISTORY_MAX_SAMPLES = 4000
 # A slot-progress gap larger than this means we missed the activity window
 # (e.g. upstream fetch failed); the diluted rate would be misleading.

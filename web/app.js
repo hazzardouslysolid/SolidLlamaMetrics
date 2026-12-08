@@ -25,6 +25,77 @@ const fmtInt = (x) => (x == null ? "—" : Math.round(x).toLocaleString("en-US")
 const fmtF = (x, d = 1) => (x == null ? "—" : Number(x).toFixed(d));
 const fmtPct = (x) => (x == null ? "—" : (x * 100).toFixed(1) + "%");
 
+// ---------- animated numbers ----------
+// Metric values interpolate from the previously displayed number to the new
+// one (ease-out) instead of snapping on every poll — the dashboard feels
+// alive between updates. The shown-value state lives in a Map keyed by a
+// stable name, so it survives the full card rebuild render() does each poll.
+// Reduced-motion users get instant updates.
+const TWEEN_MS = 1000;
+const MOTION_MQ = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+const reducedMotion = () => !!(MOTION_MQ && MOTION_MQ.matches);
+const animState = new Map();    // key -> { shown, tw } — shown = value on screen now
+const activeTweens = new Set();
+let tweenRaf = null;
+
+const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
+
+function tweenStep(now) {
+  tweenRaf = null;
+  for (const tw of [...activeTweens]) {
+    const p = Math.min((now - tw.start) / TWEEN_MS, 1);
+    tw.st.shown = tw.from + (tw.to - tw.from) * easeOutCubic(p);
+    tw.el.textContent = tw.fmt(tw.st.shown);
+    if (p >= 1) {
+      tw.st.shown = tw.to;
+      tw.el.textContent = tw.fmt(tw.to);
+      activeTweens.delete(tw);
+      if (tw.st.tw === tw) tw.st.tw = null;
+    }
+  }
+  if (activeTweens.size) tweenRaf = requestAnimationFrame(tweenStep);
+}
+
+// A <span> showing `value`, tweening from the last shown value for `key`.
+// First sighting, null/non-finite values, and reduced motion snap instead.
+function numSpan(key, value, fmt, cls) {
+  const span = el("span", cls);
+  let st = animState.get(key);
+  if (!st) { st = { shown: null, tw: null }; animState.set(key, st); }
+  if (st.tw) { activeTweens.delete(st.tw); st.tw = null; }  // superseded by this render
+  const ok = typeof value === "number" && isFinite(value);
+  if (!ok || st.shown == null || reducedMotion() || st.shown === value) {
+    st.shown = ok ? value : null;
+    span.textContent = fmt(value);
+    return span;
+  }
+  const tw = { el: span, st, from: st.shown, to: value, fmt, start: performance.now() };
+  st.tw = tw;
+  activeTweens.add(tw);
+  span.textContent = fmt(st.shown);  // start where the last tween left off
+  if (!tweenRaf) tweenRaf = requestAnimationFrame(tweenStep);
+  return span;
+}
+
+// Drop all tween state (target switch: the new server's numbers shouldn't
+// interpolate from the old server's).
+function resetAnims() {
+  activeTweens.clear();
+  animState.clear();
+  if (tweenRaf) { cancelAnimationFrame(tweenRaf); tweenRaf = null; }
+}
+
+// Build a card-sub fragment from mixed parts: plain strings pass through;
+// [key, value, fmt] tuples render as animated numSpans.
+function subOf(...parts) {
+  const frag = document.createDocumentFragment();
+  for (const p of parts) {
+    if (typeof p === "string") frag.append(p);
+    else frag.append(numSpan(p[0], p[1], p[2]));
+  }
+  return frag;
+}
+
 // ---------- boot ----------
 async function init() {
   try {
@@ -53,6 +124,7 @@ function selectTarget(url) {
   state.resolvedModel = null;
   state.models = null;
   state.rawLoaded = false;
+  resetAnims();  // a different server's numbers must not interpolate from this one's
   $("#raw").textContent = "loading…";
   document.querySelectorAll(".target-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.url === url));
@@ -124,11 +196,20 @@ function dualChart(hist, w = 400, h = 44) {
 }
 
 // ---------- rendering ----------
+// value/sub may be a string or a DOM node (numSpan for animated numbers).
 function card(title, value, sub, extraHtml, valueCls) {
   const c = el("div", "card");
   c.appendChild(el("div", "card-title", title));
-  c.appendChild(el("div", "card-value" + (valueCls ? " " + valueCls : ""), value));
-  if (sub) c.appendChild(el("div", "card-sub", sub));
+  const v = el("div", "card-value" + (valueCls ? " " + valueCls : ""));
+  if (value instanceof Node) v.appendChild(value);
+  else v.textContent = value;
+  c.appendChild(v);
+  if (sub) {
+    const s = el("div", "card-sub");
+    if (sub instanceof Node) s.appendChild(sub);
+    else s.textContent = sub;
+    c.appendChild(s);
+  }
   if (extraHtml) c.insertAdjacentHTML("beforeend", extraHtml);
   return c;
 }
@@ -174,38 +255,46 @@ function render(ov) {
       cards.appendChild(card("No metrics", "—", "see the warning above."));
     }
   } else {
-    cards.appendChild(card("Prompt tokens", fmtInt(s.prompt_tokens),
-      live && rates.prompt ? fmtF(rates.prompt, 1) + " tok/s now" : null));
-    cards.appendChild(card("Cache hit", fmtPct(s.cache_hit_rate),
-      fmtInt(s.cached_tokens) + " cached tokens"));
-    cards.appendChild(card("Generated tokens", fmtInt(s.predicted_tokens),
-      live && rates.gen ? fmtF(rates.gen, 1) + " tok/s now" : null));
+    cards.appendChild(card("Prompt tokens", numSpan("prompt_tokens", s.prompt_tokens, fmtInt),
+      live && rates.prompt ? subOf(["sub_rate_prompt", rates.prompt, fmtF], " tok/s now") : null));
+    cards.appendChild(card("Cache hit", numSpan("cache_hit", s.cache_hit_rate, fmtPct),
+      subOf(["cached_tokens", s.cached_tokens, fmtInt], " cached tokens")));
+    cards.appendChild(card("Generated tokens", numSpan("predicted_tokens", s.predicted_tokens, fmtInt),
+      live && rates.gen ? subOf(["sub_rate_gen", rates.gen, fmtF], " tok/s now") : null));
 
     // Combined throughput card: prompt + generation on one time axis,
     // live rates from /slots diffs (updates *during* a turn), server-side
     // 5-min history (survives reload).
     const speedCard = el("div", "card");
     speedCard.appendChild(el("div", "card-title", "Prompt / generation speed"));
-    const nowLine = live && (rates.prompt || rates.gen)
-      ? `${fmtF(rates.prompt, 1)} t/s prompt · ${fmtF(rates.gen, 1)} t/s gen`
-      : "idle — no activity in the last poll";
-    speedCard.appendChild(el("div", "card-value small", nowLine));
-    speedCard.appendChild(el("div", "card-sub",
-      "lifetime " + fmtF(s.prompt_tps_lifetime, 1) + " / " + fmtF(s.gen_tps_lifetime, 1) + " t/s"));
+    const nowVal = el("div", "card-value small");
+    if (live && (rates.prompt || rates.gen)) {
+      nowVal.append(numSpan("rate_prompt", rates.prompt, fmtF), " t/s prompt · ",
+        numSpan("rate_gen", rates.gen, fmtF), " t/s gen");
+    } else {
+      nowVal.textContent = "idle — no activity in the last poll";
+    }
+    speedCard.appendChild(nowVal);
+    const lifeSub = el("div", "card-sub");
+    lifeSub.append("lifetime ", numSpan("tps_prompt_life", s.prompt_tps_lifetime, fmtF),
+      " / ", numSpan("tps_gen_life", s.gen_tps_lifetime, fmtF), " t/s");
+    speedCard.appendChild(lifeSub);
     const chartHtml = dualChart(ov.history);
     if (chartHtml) speedCard.insertAdjacentHTML("beforeend", chartHtml);
     else speedCard.appendChild(el("div", "card-sub", "chart appears after the first second of traffic"));
     cards.appendChild(speedCard);
 
-    cards.appendChild(card("Active requests", fmtInt(s.requests_processing),
-      fmtInt(s.requests_deferred) + " deferred · " + fmtF(s.busy_slots_avg, 2) + " busy slots/decode",
+    cards.appendChild(card("Active requests", numSpan("requests_processing", s.requests_processing, fmtInt),
+      subOf(["requests_deferred", s.requests_deferred, fmtInt], " deferred · ",
+        ["busy_slots", s.busy_slots_avg, (x) => fmtF(x, 2)], " busy slots/decode"),
       null, s.requests_processing > 0 ? "hot" : null));
-    cards.appendChild(card("Max sequence", fmtInt(s.max_seq_len),
-      fmtInt(s.decode_calls) + " decode calls"));
+    cards.appendChild(card("Max sequence", numSpan("max_seq_len", s.max_seq_len, fmtInt),
+      subOf(["decode_calls", s.decode_calls, fmtInt], " decode calls")));
     if (s.speculative && s.speculative.draft_tokens > 0) {
-      cards.appendChild(card("Speculative accept", fmtPct(s.speculative.accept_rate),
-        fmtInt(s.speculative.accepted_tokens) + "/" + fmtInt(s.speculative.draft_tokens) +
-        " tokens · " + fmtInt(s.speculative.drafts) + " drafts"));
+      cards.appendChild(card("Speculative accept", numSpan("spec_accept", s.speculative.accept_rate, fmtPct),
+        subOf(["spec_acc_tok", s.speculative.accepted_tokens, fmtInt], "/",
+          ["spec_draft_tok", s.speculative.draft_tokens, fmtInt], " tokens · ",
+          ["spec_drafts", s.speculative.drafts, fmtInt], " drafts")));
     }
     cards.appendChild(renderSavings(ov));
   }
@@ -231,9 +320,13 @@ function renderSavings(ov) {
 
   const c = el("div", "card");
   c.appendChild(el("div", "card-title", "Cloud-equivalent cost"));
-  c.appendChild(el("div", "card-value", "$" + total.toFixed(2)));
-  c.appendChild(el("div", "card-sub",
-    fmtInt(inTok) + " in + " + fmtInt(outTok) + " out tokens, lifetime"));
+  const val = el("div", "card-value");
+  val.append("$", numSpan("savings_total", total, (x) => x.toFixed(2)));
+  c.appendChild(val);
+  const sub = el("div", "card-sub");
+  sub.append(subOf(["sav_in_tok", inTok, fmtInt], " in + ",
+    ["sav_out_tok", outTok, fmtInt], " out tokens, lifetime"));
+  c.appendChild(sub);
 
   const form = el("div", "priceform");
   for (const [key, label] of [["in", "$/1M in"], ["out", "$/1M out"]]) {
@@ -322,7 +415,7 @@ function renderSpec(ov) {
     fill.style.width = Math.round(((p.value || 0) / maxV) * 100) + "%";
     track.appendChild(fill);
     row.appendChild(track);
-    row.appendChild(el("span", "val", fmtInt(p.value)));
+    row.appendChild(numSpan("spec_pos_" + p.position, p.value, fmtInt, "val"));
     inner.appendChild(row);
   }
   box.appendChild(inner);
