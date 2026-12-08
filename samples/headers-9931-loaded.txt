@@ -1,0 +1,10 @@
+HTTP/1.1 200 OK
+Server: llama.cpp
+Access-Control-Allow-Origin: 
+Connection: close
+Process-Start-Time-Unix: 343487424469
+X-Accel-Buffering: no
+Content-Type: text/plain; version=0.0.4
+Keep-Alive: timeout=5, max=100
+Transfer-Encoding: chunked
+

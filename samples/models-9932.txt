@@ -1,0 +1,8 @@
+HTTP/1.1 200 OK
+Server: llama.cpp
+Access-Control-Allow-Origin: 
+Content-Type: application/json; charset=utf-8
+Keep-Alive: timeout=5, max=100
+Content-Length: 887
+
+{"models":[{"name":"/home/tommy/models/EmbeddingGemma-300M/embeddinggemma-300M-Q8_0.gguf","model":"/home/tommy/models/EmbeddingGemma-300M/embeddinggemma-300M-Q8_0.gguf","modified_at":"","size":"","digest":"","type":"model","description":"","tags":[""],"capabilities":["completion"],"parameters":"","details":{"parent_model":"","format":"gguf","family":"","families":[""],"parameter_size":"","quantization_level":""}}],"object":"list","data":[{"id":"/home/tommy/models/EmbeddingGemma-300M/embeddinggemma-300M-Q8_0.gguf","aliases":["/home/tommy/models/EmbeddingGemma-300M/embeddinggemma-300M-Q8_0.gguf"],"tags":[],"object":"model","architecture":{"input_modalities":["text"],"output_modalities":["text"]},"created":1796668252,"owned_by":"llamacpp","meta":{"vocab_type":1,"n_vocab":262144,"n_ctx":2048,"n_ctx_train":2048,"n_embd":768,"n_params":307581696,"size":327060480,"ftype":"Q8_0"}}]}
