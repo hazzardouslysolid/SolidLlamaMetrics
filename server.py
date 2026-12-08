@@ -11,7 +11,7 @@ the llama.cpp servers:
 
 Usage:
   python3 server.py [--port 8099] [--host 127.0.0.1]
-                    [--target http://mogus-nvidia:9931] ...
+                    [--target http://your-server:9931] ...
 """
 import argparse
 import json
@@ -187,11 +187,11 @@ def main():
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8099)
     ap.add_argument("--target", action="append", default=None,
-                    help="llama.cpp base URL, e.g. http://mogus-nvidia:9931 (repeatable)")
+                    help="llama.cpp base URL, e.g. http://your-server:9931 (repeatable)")
     args = ap.parse_args()
     Handler.targets = args.target or [
-        "http://mogus-nvidia:9931",
-        "http://mogus-nvidia:9932",
+        "http://your-server:9931",
+        "http://your-server:9932",
     ]
     srv = ThreadingHTTPServer((args.host, args.port),
                               lambda *a, **k: Handler(*a, directory=WEB_DIR, **k))
