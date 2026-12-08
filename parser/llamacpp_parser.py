@@ -155,6 +155,41 @@ def summarize_metrics(samples):
     }
 
 
+def parse_slots(text):
+    """Normalize /slots into a list of slot dicts.
+
+    The Prometheus counters only move at phase completion, but /slots carries
+    per-slot progress *during* a request: n_prompt_tokens_processed climbs
+    through prompt processing and next_token[0].n_decoded climbs through
+    generation (field shapes verified live against the router, 2026-12-08).
+
+    Returns [{"id", "processing", "n_prompt_processed", "n_decoded"}];
+    n_decoded is None when the slot has no next_token state yet.
+    Malformed / error bodies degrade to [] rather than raising.
+    """
+    try:
+        data = parse_json(text)
+    except (ValueError, TypeError):  # json.JSONDecodeError is a ValueError
+        return []
+    if not isinstance(data, list):
+        return []
+    out = []
+    for i, s in enumerate(data):
+        if not isinstance(s, dict):
+            continue
+        nt = s.get("next_token")
+        n_decoded = None
+        if isinstance(nt, list) and nt and isinstance(nt[0], dict):
+            n_decoded = nt[0].get("n_decoded")
+        out.append({
+            "id": s.get("id", i),
+            "processing": bool(s.get("is_processing")),
+            "n_prompt_processed": s.get("n_prompt_tokens_processed"),
+            "n_decoded": n_decoded,
+        })
+    return out
+
+
 # ---------------------------------------------------------------- props / models / health
 
 def parse_props(text):

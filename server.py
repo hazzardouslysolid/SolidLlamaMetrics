@@ -6,8 +6,16 @@ the llama.cpp servers:
 
   GET /api/targets                       -> configured targets
   GET /api/overview?target=URL[&model=M] -> health + props + parsed metrics
-                                            (+ model list for routers)
+                                            (+ model list for routers,
+                                            + live rates & throughput history)
   GET /api/raw?target=URL&path=P[&model=M] -> raw upstream body (P allowlisted)
+
+Live throughput: llama-server's Prometheus counters only move at phase
+completion (prompt phase end / generation end), so prompt/gen tok/s derived
+from them looks like isolated spikes. We instead diff the per-slot progress
+counters from /slots between polls (n_prompt_tokens_processed, next_token
+n_decoded) and keep a server-side rolling window (HISTORY_SECONDS) per
+target+model, returned with every overview so charts survive page reloads.
 
 Usage:
   python3 server.py [--port 8099] [--host 127.0.0.1]
@@ -17,9 +25,12 @@ import argparse
 import json
 import os
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections import deque
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -27,8 +38,88 @@ from parser import llamacpp_parser as P
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(ROOT, "web")
-RAW_PATH_ALLOWLIST = {"/metrics", "/props", "/health", "/models"}
+RAW_PATH_ALLOWLIST = {"/metrics", "/props", "/health", "/models", "/slots"}
 UPSTREAM_TIMEOUT = 6
+
+# Rolling window of live throughput samples returned with every overview,
+# so charts survive page reloads instead of starting empty (~5 min as requested).
+HISTORY_SECONDS = 300
+HISTORY_MAX_SAMPLES = 4000
+# A slot-progress gap larger than this means we missed the activity window
+# (e.g. upstream fetch failed); the diluted rate would be misleading.
+MAX_SAMPLE_DT = 30.0
+
+
+class HistoryTracker:
+    """Rolling window of live throughput samples, keyed by target+model.
+
+    llama-server's Prometheus counters only move at phase completion, so we
+    instead diff the per-slot progress counters from /slots between polls:
+    n_prompt_tokens_processed climbs during prompt processing and
+    next_token[0].n_decoded climbs during generation (verified live against
+    the router, 2026-12-08). Both reset per request, so decreases are
+    treated as resets and skipped rather than producing negative rates.
+    """
+
+    def __init__(self, window_s=HISTORY_SECONDS, max_samples=HISTORY_MAX_SAMPLES):
+        self._lock = threading.Lock()
+        self._window = window_s
+        self._max = max_samples
+        self._samples = {}  # key -> deque of {"t", "prompt", "gen"}
+        self._prev = {}     # key -> {slot_id: (t, n_prompt_processed, n_decoded)}
+
+    def sample(self, key, slots, now=None):
+        """Record one sample from a parse_slots() list.
+
+        Returns (prompt_tps, gen_tps) measured over the interval since the
+        previous sample of the same slot. `now` is injectable for tests.
+        """
+        now = time.time() if now is None else now
+        prev = self._prev.get(key) or {}
+        cur = {}
+        p_tps = g_tps = 0.0
+        for s in slots:
+            sid = s["id"]
+            npp, nd = s["n_prompt_processed"], s["n_decoded"]
+            cur[sid] = (now, npp, nd)
+            if not s["processing"]:
+                continue
+            p = prev.get(sid)
+            if not p:
+                continue
+            pt, pnpp, pnd = p
+            dt = now - pt
+            if dt <= 0.05 or dt > MAX_SAMPLE_DT:
+                continue
+            if pnpp is not None and npp is not None and npp >= pnpp:
+                p_tps += (npp - pnpp) / dt
+            if pnd is not None and nd is not None and nd >= pnd:
+                g_tps += (nd - pnd) / dt
+        with self._lock:
+            self._prev[key] = cur
+            q = self._samples.setdefault(key, deque())
+            q.append({"t": round(now, 3),
+                      "prompt": round(p_tps, 2),
+                      "gen": round(g_tps, 2)})
+            cutoff = now - self._window
+            while q and q[0]["t"] < cutoff:
+                q.popleft()
+            while len(q) > self._max:
+                q.popleft()
+        return p_tps, g_tps
+
+    def history(self, key, now=None):
+        """Samples within the rolling window, oldest first."""
+        now = time.time() if now is None else now
+        with self._lock:
+            q = self._samples.get(key)
+            if not q:
+                return []
+            cutoff = now - self._window
+            return [s for s in q if s["t"] >= cutoff]
+
+
+HISTORY = HistoryTracker()
 
 
 def fetch(url, timeout=UPSTREAM_TIMEOUT):
@@ -46,11 +137,32 @@ def target_name(url):
     return p.netloc or url
 
 
+def attach_rates(out, key, slots_body):
+    """Sample /slots (if fetched) and attach live rates + history to overview.
+
+    out["rates"] is the most recent sample's per-phase tok/s; out["rates_fresh"]
+    says whether it was measured by *this* poll (a stale sample after an
+    upstream failure should not be shown as "live").
+    """
+    if slots_body is not None:
+        try:
+            HISTORY.sample(key, P.parse_slots(slots_body))
+            out["rates_fresh"] = True
+        except Exception:  # noqa: BLE001 - malformed slot payload; keep history as-is
+            pass
+    hist = HISTORY.history(key)
+    out["history"] = hist
+    last = hist[-1] if hist else None
+    out["rates"] = {"prompt": last["prompt"] if last else None,
+                    "gen": last["gen"] if last else None}
+
+
 def build_overview(target, model=None):
     """Fetch + parse everything the GUI needs for one target in one call."""
     out = {"target": target, "name": target_name(target), "model": model,
            "role": None, "health": None, "props": None, "models": None,
            "metrics_summary": None, "metrics_samples": None,
+           "rates": None, "rates_fresh": False, "history": [],
            "errors": {}}
 
     def err(slot, msg):
@@ -114,6 +226,18 @@ def build_overview(target, model=None):
                         err(slot, P.parse_error(body) or f"HTTP {status}")
                 except Exception as e:  # noqa: BLE001
                     err(slot, str(e))
+            # Live per-slot progress: the only source that moves *during*
+            # prompt processing / generation (Prometheus counters don't).
+            slots_body = None
+            try:
+                status, body = fetch(f"{target}/slots?model={q}")
+                if status == 200:
+                    slots_body = body
+                else:
+                    err("slots", P.parse_error(body) or f"HTTP {status}")
+            except Exception as e:  # noqa: BLE001
+                err("slots", str(e))
+            attach_rates(out, target + "|" + model, slots_body)
         return out
 
     # --- single server ------------------------------------------------------
@@ -127,6 +251,17 @@ def build_overview(target, model=None):
             err("metrics", P.parse_error(body) or f"HTTP {status}")
     except Exception as e:  # noqa: BLE001
         err("metrics", str(e))
+
+    slots_body = None
+    try:
+        status, body = fetch(f"{target}/slots")
+        if status == 200:
+            slots_body = body
+        else:
+            err("slots", P.parse_error(body) or f"HTTP {status}")
+    except Exception as e:  # noqa: BLE001
+        err("slots", str(e))
+    attach_rates(out, target + "|", slots_body)
     return out
 
 

@@ -8,8 +8,6 @@ const state = {
   models: null,         // last overview's model list (status per model)
   timer: null,
   pollMs: 3000,
-  lastCounters: null,   // {t, prompt, predicted, key} for recent-rate deltas
-  hist: { gen: [], prompt: [], proc: [] },
   rawLoaded: false,
   polling: false,
 };
@@ -54,8 +52,6 @@ function selectTarget(url) {
   state.model = null;
   state.resolvedModel = null;
   state.models = null;
-  state.lastCounters = null;
-  state.hist = { gen: [], prompt: [], proc: [] };
   state.rawLoaded = false;
   $("#raw").textContent = "loading…";
   document.querySelectorAll(".target-btn").forEach((b) =>
@@ -86,6 +82,7 @@ async function poll() {
   hideBanner();
   state.resolvedModel = ov.model || null;  // remember what the server picked
   state.models = ov.models || null;        // remember status per model
+  lastOverview = ov;                       // for re-renders (e.g. price edits)
   render(ov);
   state.polling = false;
 }
@@ -105,46 +102,25 @@ function showBanner(msg, warn) {
 }
 function hideBanner() { $("#banner").classList.add("hidden"); }
 
-// ---------- derived per-poll values ----------
-function recentRates(ov) {
-  const s = ov.metrics_summary;
-  const key = state.target + "|" + (ov.model || "");
-  const now = Date.now();
-  let promptRate = null, genRate = null;
-  const lc = state.lastCounters;
-  if (s && lc && lc.key === key) {
-    const dt = (now - lc.t) / 1000;
-    if (dt > 0.5) {
-      const dp = s.prompt_tokens - lc.prompt;
-      const dg = s.predicted_tokens - lc.predicted;
-      if (dp >= 0 && dg >= 0) {  // ignore counter resets (model reload)
-        promptRate = dp / dt;
-        genRate = dg / dt;
-      }
-    }
-  }
-  if (s) state.lastCounters = { t: now, prompt: s.prompt_tokens, predicted: s.predicted_tokens, key };
-  return { promptRate, genRate };
-}
-
-function pushHistory(ov) {
-  const s = ov.metrics_summary;
-  if (!s) return;
-  const h = state.hist;
-  h.gen.push(s.gen_tps_avg || 0);
-  h.prompt.push(s.prompt_tps_avg || 0);
-  h.proc.push(s.requests_processing || 0);
-  for (const k of Object.keys(h)) if (h[k].length > 60) h[k].shift();
-}
-
-function sparkline(values, color, w = 190, h = 30) {
-  if (values.length < 2) return "";
-  const max = Math.max(...values, 1e-9);
-  const pts = values
-    .map((v, i) => `${((i / (values.length - 1)) * w).toFixed(1)},${(h - 2 - (v / max) * (h - 4)).toFixed(1)}`)
-    .join(" ");
-  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">` +
-    `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="1.5"/></svg>`;
+// ---------- chart ----------
+// Throughput history comes from the server (ov.history: [{t, prompt, gen}]),
+// built by diffing /slots progress counters — it survives page reloads and
+// updates *during* generation, unlike the Prometheus gauges.
+function dualChart(hist, w = 400, h = 44) {
+  if (!hist || hist.length < 2) return "";
+  const t0 = hist[0].t, tN = hist[hist.length - 1].t;
+  const span = Math.max(tN - t0, 1e-9);
+  const max = Math.max(...hist.map((d) => Math.max(d.prompt || 0, d.gen || 0)), 1e-9);
+  const x = (t) => (((t - t0) / span) * w).toFixed(1);
+  const y = (v) => (h - 2 - (v / max) * (h - 4)).toFixed(1);
+  const line = (key) =>
+    hist.map((d) => `${x(d.t)},${y(d[key] || 0)}`).join(" ");
+  const ve = ' vector-effect="non-scaling-stroke"';
+  return `<svg class="spark dual" width="100%" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">` +
+    `<polyline points="${line("prompt")}" fill="none" stroke="var(--accent)" stroke-width="1.5"${ve}/>` +
+    `<polyline points="${line("gen")}" fill="none" stroke="var(--green)" stroke-width="1.5"${ve}/></svg>` +
+    `<div class="legend"><span><i style="background:var(--accent)"></i>prompt</span>` +
+    `<span><i style="background:var(--green)"></i>generation</span></div>`;
 }
 
 // ---------- rendering ----------
@@ -157,11 +133,27 @@ function card(title, value, sub, extraHtml, valueCls) {
   return c;
 }
 
+// Cloud pricing for the savings estimate ($ per 1M tokens). Editable via
+// the panel; stored in localStorage. Defaults are rough mid-2026 list prices
+// for a comparable hosted model — tune to whatever you'd actually use.
+const PRICE_KEY = "***";
+const DEFAULT_PRICES = { in: 3.0, out: 15.0 };
+function getPrices() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PRICE_KEY) || "null");
+    if (p && typeof p.in === "number" && typeof p.out === "number") return p;
+  } catch (e) { /* ignore */ }
+  return { ...DEFAULT_PRICES };
+}
+function setPrices(p) {
+  localStorage.setItem(PRICE_KEY, JSON.stringify(p));
+}
+
 function render(ov) {
   const props = ov.props || {};
   const s = ov.metrics_summary;
-  const rates = recentRates(ov);
-  pushHistory(ov);
+  const rates = ov.rates || {};
+  const live = ov.rates_fresh;  // rates measured by this poll, not stale
 
   // partial-failure warnings
   const errs = Object.entries(ov.errors || {}).filter(([, m]) => m);
@@ -177,23 +169,34 @@ function render(ov) {
       cards.appendChild(card("No model loaded", "—", "Select a model below or wait for autoload."));
     } else if (ov.model) {
       cards.appendChild(card("No metrics", ov.model,
-        "model not loaded — pick a loaded model in the bar above."));
+        "model not loaded — no data until it is (wait for autoload or pick a loaded model above)."));
     } else {
       cards.appendChild(card("No metrics", "—", "see the warning above."));
     }
   } else {
     cards.appendChild(card("Prompt tokens", fmtInt(s.prompt_tokens),
-      rates.promptRate != null ? fmtF(rates.promptRate, 1) + " tok/s recent" : null));
+      live && rates.prompt ? fmtF(rates.prompt, 1) + " tok/s now" : null));
     cards.appendChild(card("Cache hit", fmtPct(s.cache_hit_rate),
       fmtInt(s.cached_tokens) + " cached tokens"));
     cards.appendChild(card("Generated tokens", fmtInt(s.predicted_tokens),
-      rates.genRate != null ? fmtF(rates.genRate, 1) + " tok/s recent" : null));
-    cards.appendChild(card("Prompt speed", fmtF(s.prompt_tps_avg, 1) + " t/s",
-      "lifetime avg " + fmtF(s.prompt_tps_lifetime, 1) + " t/s",
-      sparkline(state.hist.prompt, "var(--accent)")));
-    cards.appendChild(card("Generation speed", fmtF(s.gen_tps_avg, 1) + " t/s",
-      "lifetime avg " + fmtF(s.gen_tps_lifetime, 1) + " t/s",
-      sparkline(state.hist.gen, "var(--green)")));
+      live && rates.gen ? fmtF(rates.gen, 1) + " tok/s now" : null));
+
+    // Combined throughput card: prompt + generation on one time axis,
+    // live rates from /slots diffs (updates *during* a turn), server-side
+    // 5-min history (survives reload).
+    const speedCard = el("div", "card");
+    speedCard.appendChild(el("div", "card-title", "Prompt / generation speed"));
+    const nowLine = live && (rates.prompt || rates.gen)
+      ? `${fmtF(rates.prompt, 1)} t/s prompt · ${fmtF(rates.gen, 1)} t/s gen`
+      : "idle — no activity in the last poll";
+    speedCard.appendChild(el("div", "card-value small", nowLine));
+    speedCard.appendChild(el("div", "card-sub",
+      "lifetime " + fmtF(s.prompt_tps_lifetime, 1) + " / " + fmtF(s.gen_tps_lifetime, 1) + " t/s"));
+    const chartHtml = dualChart(ov.history);
+    if (chartHtml) speedCard.insertAdjacentHTML("beforeend", chartHtml);
+    else speedCard.appendChild(el("div", "card-sub", "chart appears after the first second of traffic"));
+    cards.appendChild(speedCard);
+
     cards.appendChild(card("Active requests", fmtInt(s.requests_processing),
       fmtInt(s.requests_deferred) + " deferred · " + fmtF(s.busy_slots_avg, 2) + " busy slots/decode",
       null, s.requests_processing > 0 ? "hot" : null));
@@ -204,6 +207,7 @@ function render(ov) {
         fmtInt(s.speculative.accepted_tokens) + "/" + fmtInt(s.speculative.draft_tokens) +
         " tokens · " + fmtInt(s.speculative.drafts) + " drafts"));
     }
+    cards.appendChild(renderSavings(ov));
   }
 
   renderSpec(ov);
@@ -214,6 +218,43 @@ function render(ov) {
     `polling ${state.pollMs / 1000}s · target ${ov.name}` + (ov.model ? ` · model ${ov.model}` : "");
 }
 
+// "What would this have cost on a cloud API?" — uses lifetime token counts
+// from the target's metrics; prices editable and persisted locally.
+function renderSavings(ov) {
+  const s = ov.metrics_summary;
+  const prices = getPrices();
+  const inTok = (s.prompt_tokens || 0) + (s.cached_tokens || 0);
+  const outTok = s.predicted_tokens || 0;
+  const costIn = (inTok / 1e6) * prices.in;
+  const costOut = (outTok / 1e6) * prices.out;
+  const total = costIn + costOut;
+
+  const c = el("div", "card");
+  c.appendChild(el("div", "card-title", "Cloud-equivalent cost"));
+  c.appendChild(el("div", "card-value", "$" + total.toFixed(2)));
+  c.appendChild(el("div", "card-sub",
+    fmtInt(inTok) + " in + " + fmtInt(outTok) + " out tokens, lifetime"));
+
+  const form = el("div", "priceform");
+  for (const [key, label] of [["in", "$/1M in"], ["out", "$/1M out"]]) {
+    const lab = el("label", "pricelabel", label);
+    const inp = el("input", "priceinput");
+    inp.type = "number"; inp.min = "0"; inp.step = "0.01"; inp.value = prices[key];
+    inp.onchange = () => {
+      const v = parseFloat(inp.value);
+      if (isFinite(v) && v >= 0) { setPrices({ ...getPrices(), [key]: v }); render(lastOverview); }
+      else inp.value = getPrices()[key];
+    };
+    lab.appendChild(inp);
+    form.appendChild(lab);
+  }
+  c.appendChild(form);
+  c.appendChild(el("div", "card-sub", "estimate only — your local cost is electricity + hardware"));
+  return c;
+}
+
+let lastOverview = null;
+
 function renderModelBar(ov) {
   const bar = $("#modelbar");
   bar.innerHTML = "";
@@ -221,8 +262,18 @@ function renderModelBar(ov) {
     bar.classList.add("hidden");
     return;
   }
+  // Only loaded models get a chip — the full registered list (with status)
+  // is already in the panel below. Keep the currently-selected model's chip
+  // even if it just unloaded, so the selection never silently vanishes.
+  const chips = ov.models.filter((m) => m.status === "loaded");
+  const sel = ov.models.find((m) => m.id === ov.model);
+  if (sel && sel.status !== "loaded" && !chips.some((m) => m.id === sel.id)) chips.push(sel);
+  if (!chips.length) {
+    bar.classList.add("hidden");
+    return;
+  }
   bar.classList.remove("hidden");
-  for (const m of ov.models) {
+  for (const m of chips) {
     const chip = el("button", "chip" + (ov.model === m.id ? " selected" : ""));
     chip.appendChild(el("span", "dot " + (m.status || "unloaded")));
     chip.appendChild(document.createTextNode(m.id));
