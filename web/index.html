@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>llama.cpp metrics</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>llama.cpp <span>metrics</span></h1>
+  <nav id="targets" class="targets"></nav>
+  <div id="conn" class="conn" title="connection status"><span class="dot"></span><span id="conn-text">connecting…</span></div>
+</header>
+
+<div id="banner" class="banner hidden"></div>
+<section id="modelbar" class="modelbar hidden"></section>
+<section id="status" class="statusline"></section>
+
+<main>
+  <section id="cards" class="cards"></section>
+  <section id="spec" class="panel hidden"></section>
+
+  <details id="paramsbox" class="panel hidden">
+    <summary>Generation params</summary>
+    <div id="params" class="paramgrid"></div>
+  </details>
+
+  <details id="modelsbox" class="panel hidden">
+    <summary>Registered models</summary>
+    <div id="models"></div>
+  </details>
+
+  <details id="rawbox" class="panel">
+    <summary>Raw metrics</summary>
+    <pre id="raw" class="raw">loading…</pre>
+  </details>
+</main>
+
+<footer id="foot"></footer>
+<script src="app.js"></script>
+</body>
+</html>
