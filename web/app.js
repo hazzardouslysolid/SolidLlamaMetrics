@@ -7,7 +7,7 @@ const state = {
   resolvedModel: null,  // model the server auto-picked (for raw fetches)
   models: null,         // last overview's model list (status per model)
   timer: null,
-  pollMs: 3000,
+  pollMs: 250,
   rawLoaded: false,
   polling: false,
 };
@@ -31,20 +31,19 @@ const fmtPct = (x) => (x == null ? "—" : (x * 100).toFixed(1) + "%");
 // alive between updates. The shown-value state lives in a Map keyed by a
 // stable name, so it survives the full card rebuild render() does each poll.
 // Reduced-motion users get instant updates.
-const TWEEN_MS = 1000;
+const TWEEN_MS = 500;
 const MOTION_MQ = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
 const reducedMotion = () => !!(MOTION_MQ && MOTION_MQ.matches);
 const animState = new Map();    // key -> { shown, tw } — shown = value on screen now
 const activeTweens = new Set();
 let tweenRaf = null;
 
-const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
 
 function tweenStep(now) {
   tweenRaf = null;
   for (const tw of [...activeTweens]) {
     const p = Math.min((now - tw.start) / TWEEN_MS, 1);
-    tw.st.shown = tw.from + (tw.to - tw.from) * easeOutCubic(p);
+    tw.st.shown = tw.from + (tw.to - tw.from) * p;   // linear, was easeOutCubic(p)
     tw.el.textContent = tw.fmt(tw.st.shown);
     if (p >= 1) {
       tw.st.shown = tw.to;
