@@ -115,6 +115,17 @@ h1 { font-size: 1.15rem; margin: 0; font-weight: 650; white-space: nowrap; }
 }
 .statusline b { color: var(--text); font-weight: 600; }
 
+.pooled { margin-bottom: 20px; }
+.pooled-header { display: flex; align-items: center; gap: 16px; margin-bottom: 12px; }
+.pooled-header h2 { margin: 0; font-size: 1.2rem; font-weight: 600; }
+.backbtn {
+  background: var(--panel); color: var(--muted); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 12px; cursor: pointer; font-size: 0.8rem;
+}
+.backbtn:hover { color: var(--text); border-color: var(--muted); }
+#pooledtable table.tbl tr { cursor: pointer; }
+#pooledtable table.tbl tr:hover td { background: var(--panel2); }
+
 main { padding: 16px 20px 40px; }
 .cards {
   display: grid; gap: 12px;

@@ -10,6 +10,9 @@ const state = {
   pollMs: 250,
   rawLoaded: false,
   polling: false,
+  view: "pooled",       // "pooled" | "detail"
+  pooledData: null,
+  pooledPolling: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -117,8 +120,103 @@ async function init() {
   document.querySelectorAll(".view-btn").forEach((btn) => {
     btn.onclick = () => switchView(btn.dataset.view);
   });
-  if (state.targets.length) selectTarget(state.targets[0].url);
+  $("#backbtn").onclick = () => showPooled();
+  if (state.targets.length) {
+    selectTarget(state.targets[0].url);
+    showPooled();  // start in pooled view
+  }
   else showBanner("No targets configured.", true);
+}
+
+function showPooled() {
+  state.view = "pooled";
+  $("#pooled").classList.remove("hidden");
+  $("#cards").classList.add("hidden");
+  $("#spec").classList.add("hidden");
+  $("#paramsbox").classList.add("hidden");
+  $("#modelsbox").classList.add("hidden");
+  $("#rawbox").classList.add("hidden");
+  $("#backbtn").classList.add("hidden");
+  clearInterval(state.timer);
+  pollPooled();
+  state.timer = setInterval(pollPooled, 2000);
+}
+
+function showDetail(target, model) {
+  state.view = "detail";
+  state.target = target;
+  state.model = model;
+  state.rawLoaded = false;
+  resetAnims();
+  $("#pooled").classList.add("hidden");
+  $("#cards").classList.remove("hidden");
+  $("#rawbox").classList.remove("hidden");
+  $("#backbtn").classList.remove("hidden");
+  document.querySelectorAll(".target-btn").forEach((b) =>
+    b.classList.toggle("active", b.dataset.url === target));
+  clearInterval(state.timer);
+  poll();
+  state.timer = setInterval(poll, state.pollMs);
+}
+
+async function pollPooled() {
+  if (state.pooledPolling) return;
+  state.pooledPolling = true;
+  try {
+    const r = await fetch("/api/all");
+    const d = await r.json();
+    state.pooledData = d;
+    setConn(true, "updated " + new Date().toLocaleTimeString());
+    renderPooled(d);
+  } catch (e) {
+    setConn(false, "unreachable");
+    showBanner("Failed to load pooled view: " + e.message, false);
+  }
+  state.pooledPolling = false;
+}
+
+function renderPooled(d) {
+  const div = $("#pooledtable");
+  div.innerHTML = "";
+  const tbl = el("table", "tbl");
+  const thead = el("thead");
+  const hr = el("tr");
+  for (const h of ["Target", "Model", "Status", "Prompt t/s", "Gen t/s", "Cache hit", "Active", "Prompt tok", "Gen tok"])
+    hr.appendChild(el("th", null, h));
+  thead.appendChild(hr);
+  tbl.appendChild(thead);
+  const tbody = el("tbody");
+  for (const t of d.targets || []) {
+    if (t.error) {
+      const tr = el("tr");
+      const td = el("td", null, t.name + ": " + t.error);
+      td.colSpan = 9;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      continue;
+    }
+    for (const m of t.models || []) {
+      const tr = el("tr");
+      tr.style.cursor = "pointer";
+      tr.onclick = () => showDetail(t.url, m.id);
+      tr.appendChild(el("td", null, t.name));
+      tr.appendChild(el("td", null, m.id));
+      const tdStatus = el("td");
+      tdStatus.appendChild(el("span", "badge " + (m.status || "unloaded"), m.status || "?"));
+      tr.appendChild(tdStatus);
+      const rates = m.rates || {};
+      tr.appendChild(el("td", null, rates.prompt != null ? fmtF(rates.prompt) : "—"));
+      tr.appendChild(el("td", null, rates.gen != null ? fmtF(rates.gen) : "—"));
+      const s = m.summary || {};
+      tr.appendChild(el("td", null, s.cache_hit_rate != null ? fmtPct(s.cache_hit_rate) : "—"));
+      tr.appendChild(el("td", null, s.requests_processing != null ? fmtInt(s.requests_processing) : "—"));
+      tr.appendChild(el("td", null, s.prompt_tokens != null ? fmtInt(s.prompt_tokens) : "—"));
+      tr.appendChild(el("td", null, s.predicted_tokens != null ? fmtInt(s.predicted_tokens) : "—"));
+      tbody.appendChild(tr);
+    }
+  }
+  tbl.appendChild(tbody);
+  div.appendChild(tbl);
 }
 
 function switchView(view) {
@@ -140,6 +238,10 @@ function switchView(view) {
 }
 
 function selectTarget(url) {
+  if (state.view === "pooled") {
+    showDetail(url, null);  // clicking a target from pooled view drills into detail
+    return;
+  }
   state.target = url;
   state.model = null;
   state.resolvedModel = null;

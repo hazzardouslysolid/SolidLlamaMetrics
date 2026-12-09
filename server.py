@@ -157,6 +157,94 @@ def attach_rates(out, key, slots_body):
                     "gen": last["gen"] if last else None}
 
 
+def build_all():
+    """Pooled view: per-target props + models + per-loaded-model metrics/rates.
+
+    For routers: fetch /props and /models once, then /metrics?model= and
+    /slots?model= only for models with status=="loaded" (unloaded models
+    hang and may trigger autoload). For single servers: /metrics + /slots.
+    Returns {"targets": [{name, url, role, models: [{id, status, summary, rates}]}]}.
+    """
+    out = {"targets": []}
+    for target in Handler.targets:
+        entry = {"name": target_name(target), "url": target, "role": None, "models": []}
+        out["targets"].append(entry)
+        try:
+            status, body = fetch(f"{target}/props")
+            if status != 200:
+                entry["error"] = P.parse_error(body) or f"HTTP {status}"
+                continue
+            props = P.parse_props(body)
+            entry["role"] = props["role"]
+        except Exception as e:  # noqa: BLE001
+            entry["error"] = str(e)
+            continue
+
+        if entry["role"] == "router":
+            try:
+                status, body = fetch(f"{target}/models")
+                if status == 200:
+                    models = P.parse_models(body)
+                else:
+                    entry["error"] = P.parse_error(body) or f"HTTP {status}"
+                    continue
+            except Exception as e:  # noqa: BLE001
+                entry["error"] = str(e)
+                continue
+
+            for m in models:
+                m_entry = {"id": m["id"], "status": m.get("status"), "summary": None, "rates": None}
+                entry["models"].append(m_entry)
+                if m.get("status") != "loaded":
+                    continue  # never request unloaded models (hangs + autoload risk)
+                q = urllib.parse.quote(m["id"])
+                try:
+                    status, body = fetch(f"{target}/metrics?model={q}")
+                    if status == 200:
+                        samples, _ = P.parse_prometheus(body)
+                        m_entry["summary"] = P.summarize_metrics(samples)
+                except Exception:  # noqa: BLE001
+                    pass
+                slots_body = None
+                try:
+                    status, body = fetch(f"{target}/slots?model={q}")
+                    if status == 200:
+                        slots_body = body
+                except Exception:  # noqa: BLE001
+                    pass
+                if slots_body is not None:
+                    try:
+                        p_tps, g_tps = HISTORY.sample(target + "|" + m["id"], P.parse_slots(slots_body))
+                        m_entry["rates"] = {"prompt": p_tps, "gen": g_tps}
+                    except Exception:  # noqa: BLE001
+                        pass
+        else:
+            # single server
+            try:
+                status, body = fetch(f"{target}/metrics")
+                if status == 200:
+                    samples, _ = P.parse_prometheus(body)
+                    m_entry = {"id": props.get("model_alias") or "single", "status": "loaded",
+                               "summary": P.summarize_metrics(samples), "rates": None}
+                    entry["models"].append(m_entry)
+            except Exception as e:  # noqa: BLE001
+                entry["error"] = str(e)
+            slots_body = None
+            try:
+                status, body = fetch(f"{target}/slots")
+                if status == 200:
+                    slots_body = body
+            except Exception:  # noqa: BLE001
+                pass
+            if slots_body is not None and entry["models"]:
+                try:
+                    p_tps, g_tps = HISTORY.sample(target + "|", P.parse_slots(slots_body))
+                    entry["models"][0]["rates"] = {"prompt": p_tps, "gen": g_tps}
+                except Exception:  # noqa: BLE001
+                    pass
+    return out
+
+
 def build_overview(target, model=None):
     """Fetch + parse everything the GUI needs for one target in one call."""
     out = {"target": target, "name": target_name(target), "model": model,
@@ -277,6 +365,8 @@ class Handler(SimpleHTTPRequestHandler):
         if parsed.path == "/api/targets":
             return self._json({"targets": [{"name": target_name(t), "url": t}
                                            for t in self.targets]})
+        if parsed.path == "/api/all":
+            return self._json(build_all())
         if parsed.path == "/api/overview":
             target = qs.get("target") or (self.targets[0] if self.targets else None)
             if not target:
