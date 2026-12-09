@@ -330,7 +330,7 @@ def main():
     ]
     srv = ThreadingHTTPServer((args.host, args.port),
                               lambda *a, **k: Handler(*a, directory=WEB_DIR, **k))
-    print(f"llamacppMetrics GUI -> http://{args.host}:{args.port}")
+    print(f"Solid-llama.cpp-Metrics GUI -> http://{args.host}:{args.port}")
     print("targets:", ", ".join(Handler.targets))
     try:
         srv.serve_forever()

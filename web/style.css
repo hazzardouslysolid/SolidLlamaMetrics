@@ -1,4 +1,7 @@
 :root {
+  --brand-1: #1d889a;
+  --brand-2: #0d5d84;
+  --brand-3: #ff6a00;
   --bg: #0d1117;
   --panel: #161b22;
   --panel2: #1c2129;
@@ -25,7 +28,8 @@ header {
   position: sticky; top: 0; background: var(--bg); z-index: 5;
 }
 h1 { font-size: 1.15rem; margin: 0; font-weight: 650; white-space: nowrap; }
-h1 span { color: var(--accent); }
+.brand-solid { color: var(--brand-3); }
+.brand-rest { color: var(--brand-1); }
 .targets { display: flex; gap: 8px; flex-wrap: wrap; }
 .target-btn {
   background: var(--panel); color: var(--muted); border: 1px solid var(--border);

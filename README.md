@@ -1,4 +1,4 @@
-# llamacppMetrics
+# Solid-llama.cpp-Metrics
 
 A small web GUI for monitoring [llama.cpp](https://github.com/ggml-org/llama.cpp)
 servers: a Prometheus-metrics parser plus a dependency-free dev server.
