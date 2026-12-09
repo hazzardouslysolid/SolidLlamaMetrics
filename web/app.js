@@ -178,7 +178,9 @@ function hideBanner() { $("#banner").classList.add("hidden"); }
 // built by diffing /slots progress counters — it survives page reloads and
 // updates *during* generation, unlike the Prometheus gauges.
 // Each series scales independently (prompt max vs gen max) so a fast prompt
-// phase doesn't squash the generation line into a blip.
+// phase doesn't squash the generation line into a blip. Current value shown
+// as a colored label at the line head (HTML overlay — SVG text would distort
+// under preserveAspectRatio="none").
 function dualChart(hist, w = 400, h = 44) {
   if (!hist || hist.length < 2) return "";
   const t0 = hist[0].t, tN = hist[hist.length - 1].t;
@@ -190,10 +192,19 @@ function dualChart(hist, w = 400, h = 44) {
   const yG = (v) => (h - 2 - (v / maxG) * (h - 4)).toFixed(1);
   const line = (key, yfn) =>
     hist.map((d) => `${x(d.t)},${yfn(d[key] || 0)}`).join(" ");
+  const last = hist[hist.length - 1];
+  const lastP = last.prompt || 0, lastG = last.gen || 0;
+  const xPct = (((last.t - t0) / span) * 100).toFixed(1);
+  const yPctP = ((h - 2 - (lastP / maxP) * (h - 4)) / h * 100).toFixed(1);
+  const yPctG = ((h - 2 - (lastG / maxG) * (h - 4)) / h * 100).toFixed(1);
   const ve = ' vector-effect="non-scaling-stroke"';
-  return `<svg class="spark dual" width="100%" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">` +
+  return `<div class="chartwrap">` +
+    `<svg class="spark dual" width="100%" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">` +
     `<polyline points="${line("prompt", yP)}" fill="none" stroke="var(--accent)" stroke-width="1.5"${ve}/>` +
     `<polyline points="${line("gen", yG)}" fill="none" stroke="var(--green)" stroke-width="1.5"${ve}/></svg>` +
+    `<span class="chart-label prompt" style="left:${xPct}%;top:${yPctP}%">${fmtF(lastP)}</span>` +
+    `<span class="chart-label gen" style="left:${xPct}%;top:${yPctG}%">${fmtF(lastG)}</span>` +
+    `</div>` +
     `<div class="legend"><span><i style="background:var(--accent)"></i>prompt</span>` +
     `<span><i style="background:var(--green)"></i>generation</span></div>`;
 }

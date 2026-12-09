@@ -87,6 +87,15 @@ main { padding: 16px 20px 40px; }
 @keyframes hotpulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 .spark { display: block; margin-top: 8px; }
 .spark.dual { width: 100%; }
+.chartwrap { position: relative; margin-top: 8px; }
+.chartwrap .spark { margin-top: 0; }
+.chart-label {
+  position: absolute; transform: translate(4px, -50%);
+  font-size: 0.7rem; font-variant-numeric: tabular-nums; font-weight: 600;
+  white-space: nowrap; pointer-events: none;
+}
+.chart-label.prompt { color: var(--accent); }
+.chart-label.gen { color: var(--green); }
 .legend { display: flex; gap: 14px; margin-top: 4px; color: var(--muted); font-size: 0.72rem; }
 .legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 .priceform { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
