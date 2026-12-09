@@ -243,8 +243,13 @@ function render(ov) {
   renderStatus(ov);
 
   const cards = $("#cards");
-  cards.innerHTML = "";
+  // The cloud-cost card hosts editable price inputs. Rebuilding it on every
+  // poll destroyed the focused input and any half-typed value, so it persists
+  // across renders and is updated in place (inputs only re-valued when blurred).
+  const savings = cards.querySelector(".card.savings");
+  for (const ch of [...cards.children]) if (ch !== savings) ch.remove();
   if (!s) {
+    if (savings) savings.remove();
     if (ov.role === "router" && !ov.model) {
       cards.appendChild(card("No model loaded", "—", "Select a model below or wait for autoload."));
     } else if (ov.model) {
@@ -295,7 +300,8 @@ function render(ov) {
           ["spec_draft_tok", s.speculative.draft_tokens, fmtInt], " tokens · ",
           ["spec_drafts", s.speculative.drafts, fmtInt], " drafts")));
     }
-    cards.appendChild(renderSavings(ov));
+    if (savings) updateSavings(savings, ov);
+    else cards.appendChild(renderSavings(ov));
   }
 
   renderSpec(ov);
@@ -317,7 +323,7 @@ function renderSavings(ov) {
   const costOut = (outTok / 1e6) * prices.out;
   const total = costIn + costOut;
 
-  const c = el("div", "card");
+  const c = el("div", "card savings");
   c.appendChild(el("div", "card-title", "Cloud-equivalent cost"));
   const val = el("div", "card-value");
   val.append("$", numSpan("savings_total", total, (x) => x.toFixed(2)));
@@ -332,6 +338,8 @@ function renderSavings(ov) {
     const lab = el("label", "pricelabel", label);
     const inp = el("input", "priceinput");
     inp.type = "number"; inp.min = "0"; inp.step = "0.01"; inp.value = prices[key];
+    inp.dataset.price = key;
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); });
     inp.onchange = () => {
       const v = parseFloat(inp.value);
       if (isFinite(v) && v >= 0) { setPrices({ ...getPrices(), [key]: v }); render(lastOverview); }
@@ -343,6 +351,27 @@ function renderSavings(ov) {
   c.appendChild(form);
   c.appendChild(el("div", "card-sub", "estimate only — your local cost is electricity + hardware"));
   return c;
+}
+
+function updateSavings(card, ov) {
+  const s = ov.metrics_summary;
+  const prices = getPrices();
+  const inTok = (s.prompt_tokens || 0) + (s.cached_tokens || 0);
+  const outTok = s.predicted_tokens || 0;
+  const total = (inTok / 1e6) * prices.in + (outTok / 1e6) * prices.out;
+
+  const val = card.querySelector(".card-value");
+  val.textContent = "";
+  val.append("$", numSpan("savings_total", total, (x) => x.toFixed(2)));
+
+  const sub = card.querySelector(".card-sub");
+  sub.textContent = "";
+  sub.append(subOf(["sav_in_tok", inTok, fmtInt], " in + ",
+    ["sav_out_tok", outTok, fmtInt], " out tokens, lifetime"));
+
+  for (const inp of card.querySelectorAll(".priceinput")) {
+    if (document.activeElement !== inp) inp.value = prices[inp.dataset.price];
+  }
 }
 
 let lastOverview = null;

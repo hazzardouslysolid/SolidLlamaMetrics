@@ -95,7 +95,10 @@ main { padding: 16px 20px 40px; }
   width: 74px; background: var(--panel2); border: 1px solid var(--border); color: var(--text);
   border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 0.8rem;
   font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
 }
+.priceinput::-webkit-outer-spin-button,
+.priceinput::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .priceinput:focus { outline: none; border-color: var(--accent); }
 
 .panel {
