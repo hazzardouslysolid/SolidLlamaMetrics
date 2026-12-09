@@ -43,6 +43,47 @@ h1 { font-size: 1.15rem; margin: 0; font-weight: 650; white-space: nowrap; }
 .conn.ok .dot { background: var(--green); }
 .conn.bad .dot { background: var(--red); }
 
+.views { display: flex; gap: 4px; }
+.view-btn {
+  background: transparent; color: var(--muted); border: none; border-bottom: 2px solid transparent;
+  padding: 6px 12px; cursor: pointer; font-size: 0.85rem; font-family: inherit;
+}
+.view-btn:hover { color: var(--text); }
+.view-btn.active { color: var(--brand-1); border-bottom-color: var(--brand-1); }
+
+.costpage h2 { margin: 0 0 8px; font-size: 1.3rem; }
+.costpage .intro { color: var(--muted); font-size: 0.85rem; margin: 0 0 20px; }
+.costcontrols {
+  display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-end;
+  padding: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  margin-bottom: 20px;
+}
+.costcontrols label {
+  display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 0.8rem;
+}
+.costcontrols select, .costcontrols input[type="number"] {
+  background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.costcontrols input[type="number"] { width: 100px; }
+.costcontrols input[type="checkbox"] { margin-right: 6px; }
+.costbreakdown, .costcompare {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+  padding: 16px; margin-bottom: 16px;
+}
+.costbreakdown table, .costcompare table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+.costbreakdown th, .costcompare th {
+  text-align: left; color: var(--muted); font-weight: 500; padding: 8px 12px;
+  border-bottom: 1px solid var(--border); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em;
+}
+.costbreakdown td, .costcompare td {
+  padding: 8px 12px; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums;
+}
+.costbreakdown tr:last-child td, .costcompare tr:last-child td { border-bottom: none; }
+.costbreakdown .total, .costcompare .total { font-weight: 600; color: var(--brand-3); }
+.costcompare h3 { margin: 0 0 12px; font-size: 1rem; color: var(--muted); }
+
 .banner {
   margin: 12px 20px 0; padding: 10px 14px; border-radius: 8px;
   background: rgba(248,81,73,0.1); border: 1px solid rgba(248,81,73,0.4);

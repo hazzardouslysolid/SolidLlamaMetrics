@@ -10,6 +10,10 @@
 <header>
   <h1><span class="brand-solid">Solid</span><span class="brand-rest">-llama.cpp-Metrics</span></h1>
   <nav id="targets" class="targets"></nav>
+  <nav id="views" class="views">
+    <button class="view-btn active" data-view="dashboard">Dashboard</button>
+    <button class="view-btn" data-view="cost">Cloud cost</button>
+  </nav>
   <div id="conn" class="conn" title="connection status"><span class="dot"></span><span id="conn-text">connecting…</span></div>
 </header>
 
@@ -37,7 +41,29 @@
   </details>
 </main>
 
+<div id="costpage" class="costpage hidden">
+  <main>
+    <h2>Cloud-cost comparison</h2>
+    <p class="intro">Estimate what this model's lifetime token usage would cost on hosted APIs. Prices are editable; cache-hit billing applies where providers support it.</p>
+    <div class="costcontrols">
+      <label>Provider
+        <select id="costprovider"></select>
+      </label>
+      <label>Model
+        <select id="costmodel"></select>
+      </label>
+      <label>Input $/1M <input type="number" id="costin" step="0.01" min="0"></label>
+      <label>Output $/1M <input type="number" id="costout" step="0.01" min="0"></label>
+      <label id="costhitlabel" class="hidden">Cache-hit $/1M <input type="number" id="costhit" step="0.01" min="0"></label>
+      <label><input type="checkbox" id="costoffpeak"> Apply off-peak pricing</label>
+    </div>
+    <div id="costbreakdown" class="costbreakdown"></div>
+    <div id="costcompare" class="costcompare"></div>
+  </main>
+</div>
+
 <footer id="foot"></footer>
+<script src="cloudcost.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

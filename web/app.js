@@ -113,8 +113,30 @@ async function init() {
     b.onclick = () => selectTarget(t.url);
     bar.appendChild(b);
   }
+  // view switching
+  document.querySelectorAll(".view-btn").forEach((btn) => {
+    btn.onclick = () => switchView(btn.dataset.view);
+  });
   if (state.targets.length) selectTarget(state.targets[0].url);
   else showBanner("No targets configured.", true);
+}
+
+function switchView(view) {
+  document.querySelectorAll(".view-btn").forEach((btn) =>
+    btn.classList.toggle("active", btn.dataset.view === view));
+  if (view === "cost") {
+    $("main").classList.add("hidden");
+    $("#banner").classList.add("hidden");
+    $("#modelbar").classList.add("hidden");
+    $("#status").classList.add("hidden");
+    $("#costpage").classList.remove("hidden");
+    renderCostPage();
+  } else {
+    $("main").classList.remove("hidden");
+    $("#status").classList.remove("hidden");
+    $("#costpage").classList.add("hidden");
+    if (lastOverview) render(lastOverview);
+  }
 }
 
 function selectTarget(url) {
@@ -545,5 +567,183 @@ $("#rawbox").addEventListener("toggle", async () => {
     $("#raw").textContent = "error: " + e.message;
   }
 });
+
+// ---------- cloud-cost page ----------
+let costProvider = "deepseek";
+let costModel = "deepseek-chat";
+
+function renderCostPage() {
+  const provSel = $("#costprovider");
+  const modelSel = $("#costmodel");
+  const inInput = $("#costin");
+  const outInput = $("#costout");
+  const hitInput = $("#costhit");
+  const hitLabel = $("#costhitlabel");
+  const offPeakCheck = $("#costoffpeak");
+
+  // populate provider dropdown
+  provSel.innerHTML = "";
+  for (const p of CLOUD_PROVIDERS) {
+    const opt = el("option", null, p.name + " (" + p.region + ")");
+    opt.value = p.id;
+    provSel.appendChild(opt);
+  }
+  provSel.value = costProvider;
+
+  function populateModels() {
+    const prov = CLOUD_PROVIDERS.find((p) => p.id === provSel.value);
+    modelSel.innerHTML = "";
+    if (!prov) return;
+    for (const m of prov.models) {
+      const opt = el("option", null, m.id);
+      opt.value = m.id;
+      modelSel.appendChild(opt);
+    }
+    costModel = prov.models[0]?.id || "custom";
+    modelSel.value = costModel;
+    updatePrices();
+  }
+
+  function updatePrices() {
+    const prices = getProviderPrices(costProvider, costModel);
+    inInput.value = prices.in;
+    outInput.value = prices.out;
+    if (prices.cacheHit != null) {
+      hitInput.value = prices.cacheHit;
+      hitLabel.classList.remove("hidden");
+    } else {
+      hitLabel.classList.add("hidden");
+    }
+    offPeakCheck.disabled = !prices.offPeak;
+    offPeakCheck.checked = prices.offPeak ? isOffPeakNow(prices) : false;
+    renderBreakdown();
+    renderCompare();
+  }
+
+  provSel.onchange = () => {
+    costProvider = provSel.value;
+    populateModels();
+  };
+  modelSel.onchange = () => {
+    costModel = modelSel.value;
+    updatePrices();
+  };
+  inInput.onchange = () => {
+    const v = parseFloat(inInput.value);
+    if (isFinite(v) && v >= 0) {
+      const prices = getProviderPrices(costProvider, costModel);
+      setProviderPrices(costProvider, costModel, { ...prices, in: v });
+      updatePrices();
+    }
+  };
+  outInput.onchange = () => {
+    const v = parseFloat(outInput.value);
+    if (isFinite(v) && v >= 0) {
+      const prices = getProviderPrices(costProvider, costModel);
+      setProviderPrices(costProvider, costModel, { ...prices, out: v });
+      updatePrices();
+    }
+  };
+  hitInput.onchange = () => {
+    const v = parseFloat(hitInput.value);
+    if (isFinite(v) && v >= 0) {
+      const prices = getProviderPrices(costProvider, costModel);
+      setProviderPrices(costProvider, costModel, { ...prices, cacheHit: v });
+      updatePrices();
+    }
+  };
+  offPeakCheck.onchange = () => renderBreakdown();
+
+  populateModels();
+}
+
+function renderBreakdown() {
+  const div = $("#costbreakdown");
+  div.innerHTML = "";
+  if (!lastOverview || !lastOverview.metrics_summary) {
+    div.textContent = "No metrics loaded — select a target and model first.";
+    return;
+  }
+  const prices = getProviderPrices(costProvider, costModel);
+  const useOffPeak = $("#costoffpeak").checked;
+  const cost = computeCloudCost(lastOverview.metrics_summary, prices, useOffPeak);
+  if (!cost) {
+    div.textContent = "No cost data.";
+    return;
+  }
+
+  const tbl = el("table");
+  const thead = el("thead");
+  const hr = el("tr");
+  for (const h of ["Component", "Tokens", "Price/1M", "Cost"]) hr.appendChild(el("th", null, h));
+  thead.appendChild(hr);
+  tbl.appendChild(thead);
+
+  const tbody = el("tbody");
+  const rows = [
+    ["Cache hit", cost.hitTok, cost.hitPrice, cost.costHit],
+    ["Cache miss (fresh input)", cost.missTok, prices.in, cost.costMiss],
+    ["Output", cost.outTok, prices.out, cost.costOut],
+  ];
+  for (const [label, tok, price, cost] of rows) {
+    const tr = el("tr");
+    tr.appendChild(el("td", null, label));
+    tr.appendChild(el("td", null, fmtInt(tok)));
+    tr.appendChild(el("td", null, "$" + fmtF(price, 3)));
+    tr.appendChild(el("td", null, "$" + cost.toFixed(4)));
+    tbody.appendChild(tr);
+  }
+  const totalRow = el("tr");
+  totalRow.className = "total";
+  totalRow.appendChild(el("td", null, "Total"));
+  totalRow.appendChild(el("td"));
+  totalRow.appendChild(el("td"));
+  totalRow.appendChild(el("td", null, "$" + cost.total.toFixed(2)));
+  tbody.appendChild(totalRow);
+  tbl.appendChild(tbody);
+  div.appendChild(tbl);
+
+  if (useOffPeak && prices.offPeak) {
+    const note = el("div", "card-sub");
+    note.textContent = "Off-peak pricing active (×" + cost.factor + ")";
+    div.appendChild(note);
+  }
+}
+
+function renderCompare() {
+  const div = $("#costcompare");
+  div.innerHTML = "";
+  if (!lastOverview || !lastOverview.metrics_summary) return;
+
+  const h3 = el("h3", null, "Compare across providers (same token usage)");
+  div.appendChild(h3);
+
+  const tbl = el("table");
+  const thead = el("thead");
+  const hr = el("tr");
+  for (const h of ["Provider", "Model", "Total"]) hr.appendChild(el("th", null, h));
+  thead.appendChild(hr);
+  tbl.appendChild(thead);
+
+  const tbody = el("tbody");
+  const results = [];
+  for (const prov of CLOUD_PROVIDERS) {
+    for (const model of prov.models) {
+      const prices = getProviderPrices(prov.id, model.id);
+      const cost = computeCloudCost(lastOverview.metrics_summary, prices, false);
+      if (cost) results.push({ prov: prov.name, model: model.id, total: cost.total });
+    }
+  }
+  results.sort((a, b) => a.total - b.total);
+  for (const r of results.slice(0, 10)) {
+    const tr = el("tr");
+    tr.appendChild(el("td", null, r.prov));
+    tr.appendChild(el("td", null, r.model));
+    tr.appendChild(el("td", null, "$" + r.total.toFixed(2)));
+    tbody.appendChild(tr);
+  }
+  tbl.appendChild(tbody);
+  div.appendChild(tbl);
+}
 
 init();
